@@ -7,6 +7,9 @@ import { defaultCompilerHost, defaultCompilerPort, defaultRemoteDocHost } from '
 
 type ModuleType = 'local' | 'remote';
 
+// FIXME (chekoopa): реализация локального компилятора на macOS
+const supportsLocalCompiler = process.platform === 'win32' || process.platform === 'linux';
+
 export type FlasherType = 'multi-basic' | 'multi-pro';
 
 type MetaType =
@@ -51,8 +54,7 @@ export const defaultSettings = {
     localPort: 0,
     remoteHost: defaultCompilerHost,
     remotePort: defaultCompilerPort,
-    // FIXME (L140-beep): реализация локального компилятора на Linux и macOS
-    type: (process.platform === 'win32' ? 'local' : 'remote') as ModuleType,
+    type: (supportsLocalCompiler ? 'local' : 'remote') as ModuleType,
   },
   interpreter: {
     localHost: '127.0.0.1',
@@ -117,6 +119,7 @@ export const defaultSettings = {
 export type Settings = typeof defaultSettings;
 export type SettingsKey = keyof Settings;
 const noResetKeys: SettingsKey[] = ['addressBookMS', 'recentFiles'];
+const linuxCompilerMigrationKey = 'migrations.localCompilerOnLinuxV1';
 
 /**
  * Удаление недавних файлов, пути которых невозможно отыскать
@@ -128,6 +131,28 @@ const checkRecentFiles = () => {
     key,
     files.filter((file) => existsSync(file.path))
   );
+};
+
+/**
+ * На Linux мы постепенно добавили локальный компилятор, но выбор режима
+ * по умолчанию сразу не реализовали. Поэтому делаем аккуратную миграцию
+ * конфигурации в добровольно-принудительном порядке.
+ * Со стандартного удаленного на локальный.
+ */
+const migrateLinuxCompilerSetting = () => {
+  if (process.platform !== 'linux' || settings.getSync(linuxCompilerMigrationKey) === true) {
+    return;
+  }
+
+  const compiler = settings.getSync('compiler') as typeof defaultSettings.compiler;
+  if (
+    compiler.type === 'remote' &&
+    compiler.remoteHost === defaultCompilerHost &&
+    compiler.remotePort === defaultCompilerPort
+  ) {
+    settings.setSync('compiler.type', 'local');
+  }
+  settings.setSync(linuxCompilerMigrationKey, true);
 };
 
 const deepCheck = (path: string, obj: object) => {
@@ -148,6 +173,7 @@ const deepCheck = (path: string, obj: object) => {
 
 export const initSettings = () => {
   deepCheck('', defaultSettings);
+  migrateLinuxCompilerSetting();
   checkRecentFiles();
 };
 
